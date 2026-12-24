@@ -672,7 +672,7 @@ combined_df <- bind_rows(df_list)
 str(combined_df)
 
 # Same file as before the extra columns were added (all_col only); the full table with extra_col is deduplicated below
-write.csv(combined_df[, all_col], "combined_df.csv")
+write.csv(combined_df, "combined_df.csv")
 
 
 #### Deduplicate ####
@@ -946,3 +946,97 @@ message("Accession-linked rows whose coordinates disagree (see acc_coord_conflic
 
 write.csv(combined_dedup, "combined_dedup.csv", row.names = FALSE)
 write.csv(dup_map, "combined_dedup_map.csv", row.names = FALSE)
+
+
+#### Hand-Locating Villages ####
+no_coord <- combined_dedup[(is.na(combined_dedup$Latitude) | is.na(combined_dedup$Longitude)),]
+write.csv(no_coord, "no_coord.csv", row.names = FALSE)
+with_coord <- read.csv("with_coord.csv")
+
+combined <- combined_dedup
+
+combined[combined$Dup_ID %in% with_coord$Dup_ID, c("Latitude", "Longitude")] <- with_coord[,c("Latitude", "Longitude")]
+
+#### Adding in Redding #####
+str(redding_2021)
+head(redding_2021)
+unique(redding_2021$LGAs)
+redding <- redding_2021[redding_2021$value > 0 & redding_2021$variable == "Confirmed", ]
+unique(redding$LGAs)
+
+nigeria <- admin_unit_access("NGA")
+nigeria_lga <- unique(nigeria$NAME_2)
+
+redding_lga <- lapply(redding$LGAs, function(vec)trimws(unlist(strsplit(vec, split = ","))))
+
+
+short_lga <- nigeria_lga[nchar(nigeria_lga) <= 4]
+targets <- unique(unlist(redding_lga))
+
+ambiguous <- sapply(short_lga, function(x) {
+  sum(grepl(x, targets, ignore.case = TRUE)) > 1
+})
+
+short_lga[ambiguous]
+
+sapply(short_lga, function(x) targets[grepl(x, targets, ignore.case = TRUE)])
+
+
+matched_lga <- vector("list", length = length(redding_lga))
+for(i in 1:length(redding_lga)){
+  matched_lga[[i]] <- unique(c(nigeria_lga[unlist(sapply(redding_lga[[i]], 
+                                                         function(x){grep(x,nigeria_lga, ignore.case = T)}))],
+                               nigeria_lga[unlist(sapply(nigeria_lga, 
+                                                         function(x){any(grepl(x, redding_lga[[i]], ignore.case = T))}))]))
+}
+
+
+short_lga <- nigeria_lga[nchar(nigeria_lga) <= 4]
+targets <- unique(unlist(redding_lga))
+
+ambiguous <- sapply(short_lga, function(x) {
+  sum(grepl(x, targets, ignore.case = TRUE)) > 1
+})
+
+ambiguous_lga <- gsub("\\s+", "", tolower(short_lga[ambiguous]))
+
+sapply(short_lga, function(x) targets[grepl(x, targets, ignore.case = TRUE)])
+
+matched_lga <- vector("list", length = length(redding_lga))
+for(i in 1:length(redding_lga)){
+  matched_lga[[i]] <- unique(c(nigeria_lga[unlist(sapply(redding_lga[[i]], 
+                                                         function(x){grep(x,nigeria_lga, ignore.case = T)}))],
+                               nigeria_lga[unlist(sapply(nigeria_lga, 
+                                                         function(x){any(grepl(x, redding_lga[[i]], ignore.case = T))}))]))
+  matched_lga[[i]] <- matched_lga[[i]][!(gsub("\\s+", "", tolower(matched_lga[[i]])) %in% ambiguous_lga) |
+                                         (gsub("\\s+", "", tolower(matched_lga[[i]])) %in%
+                                            gsub("\\s+", "", tolower(unlist(redding_lga[[i]]))))]
+}
+
+redding_expanded <- redding %>%
+  mutate(match = matched_lga) %>%
+  unnest(match)
+redding_expanded <- redding_expanded %>%
+  mutate(
+    Source = as.factor(paste("Redding |",Source)),
+    Genus = as.factor("Homo"),
+    Species = as.factor("sapiens"),
+    Latitude = NA,
+    Longitude = NA,
+    Ab = as.integer(0),
+    Virus = as.integer(1),
+    Region = admin1Name,
+    Village = LGAs,
+    Country = as.factor("Nigeria"),
+    Presence = 1,
+    Date = Date,
+    Year_Start = as.integer(Year),
+    Year_End = as.integer(Year),
+    Database = as.factor("redding"),
+    Host_Type = "Human",
+    Years = as.character(Year),
+    N_Records = 1,
+    Admin = match,
+    Dup_ID = max(combined$Dup_ID) + 1:nrow(redding_expanded)
+  ) %>%
+  select(c(colnames(combined), "Admin"))
